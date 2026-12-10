@@ -16,6 +16,8 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+let token = null;
+
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
     if (changeInfo.status === "complete" && tab.url?.startsWith("https://app.studystream.live")) {
         await onPageLoaded(tab);
@@ -36,6 +38,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         case "GET_USERS":
             getUsers(msg.refresh).then(result => sendResponse(result)).catch(error => console.error(error));
             return true;
+        case "SET_TOKEN":
+            token = msg.token;
+            break;
     }
     return false;
 });
@@ -65,12 +70,11 @@ async function isLoggedIn() {
 }
 
 async function onPageLoaded(tab) {
-    const token = await getToken();
     const prevLoggedIn = await getSessionStorageData("loggedIn");
     if (token != null) {
-        await setSessionStorageData("premiumUser", await isPremiumSubscription(token));
+        await setSessionStorageData("premiumUser", await isPremiumSubscription());
         if (!prevLoggedIn) {
-            await onLogin(token);
+            await onLogin();
         }
     } else if (token == null && prevLoggedIn) {
         await onLogout();
@@ -99,10 +103,10 @@ async function getCurrentRoom() {
     return null;
 }
 
-async function onLogin(token) {
+async function onLogin() {
     await setSessionStorageData("loggedIn", true);
     chrome.runtime.sendMessage({ type: "LOGIN_EVENT" }).catch(() => {});
-    await refreshUsers(token);
+    await refreshUsers();
 }
 
 async function onLogout() {
@@ -114,7 +118,7 @@ async function onLogout() {
 
 let usersRefreshQueue = null;
 
-async function refreshUsers(token = null) {
+async function refreshUsers() {
     if (usersRefreshQueue != null) {
         await new Promise(resolve => usersRefreshQueue.push(resolve));
         return;
@@ -124,15 +128,12 @@ async function refreshUsers(token = null) {
 
     try {
         if (token == null) {
-            token = await getToken();
-            if (token == null) {
-                await onLogout();
-                return;
-            }
+            await onLogout();
+            return;
         }
 
         await stopAlarm("refreshUsers");
-        const userList = await getFollowedUsersInRooms(token);
+        const userList = await getFollowedUsersInRooms();
         if (userList.length > 0) {
             userList.sort((a, b) => {
                 if (a.favourite && !b.favourite) {
@@ -171,12 +172,12 @@ async function refreshUsers(token = null) {
             }
         }
 
-        const pinningUserIds = await checkPinningUsers(token);
+        const pinningUserIds = await checkPinningUsers();
         if (pinningUserIds.length > 0) {
             userList.forEach(user => user.pinner = pinningUserIds.includes(user.id));
         }
 
-        await setUserCamStatus(userList, token);
+        await setUserCamStatus(userList);
 
         await setSessionStorageData("usersInRooms", userList);
 
@@ -200,13 +201,13 @@ async function getUsers(refresh) {
     }
 }
 
-async function checkPinningUsers(token) {
+async function checkPinningUsers() {
     if ((await getSessionStorageData("premiumUser")) !== true || (await getCurrentRoom()) == null) {
         return [];
     }
 
     try {
-        const pinningUsers = await getPinningUsers(token);
+        const pinningUsers = await getPinningUsers();
         const prevPinningUserIds = await getSessionStorageData("pinningUserIds");
 
         let newPinningUsers = pinningUsers;
@@ -234,7 +235,7 @@ async function checkPinningUsers(token) {
     }
 }
 
-async function getPinningUsers(token) {
+async function getPinningUsers() {
     const response = await fetch(
         "https://api.studystream.live/api/users/me/premium/pinned-by-users-now",
         { method: "GET", headers: { "Authorization": `Bearer ${token}` } });
@@ -244,14 +245,14 @@ async function getPinningUsers(token) {
     return response.ok ? await response.json() : [];
 }
 
-async function setUserCamStatus(userList, token) {
+async function setUserCamStatus(userList) {
     if ((await getSessionStorageData("premiumUser")) !== true) {
         return;
     }
 
     try {
         for (let user of userList) {
-            user.camEnabled = await isUserCamEnabled(user.id, token);
+            user.camEnabled = await isUserCamEnabled(user.id);
         }
     } catch (error) {
         if (error instanceof PremiumUserFeatureForbidden) {
@@ -262,7 +263,7 @@ async function setUserCamStatus(userList, token) {
     }
 }
 
-async function isUserCamEnabled(userId, token) {
+async function isUserCamEnabled(userId) {
     const response = await fetch(
         `https://api.studystream.live/api/users/${userId}/focus-room/video-sessions`,
         { method: "GET", headers: { "Authorization": `Bearer ${token}` } });
@@ -271,16 +272,6 @@ async function isUserCamEnabled(userId, token) {
     }
     const videoSessions = response.ok ? await response.json() : [];
     return videoSessions.length > 0 && videoSessions[0].end == null
-}
-
-async function getToken() {
-    let token = await getStudyStreamLocalStorageData("token");
-    if (token != null) {
-        await setLocalStorageData("token", token);
-    } else {
-        token = await getLocalStorageData("token");
-    }
-    return token;
 }
 
 async function getTheme() {
@@ -348,14 +339,14 @@ async function setLocalStorageData(key, value, sharedWithIncognito = false) {
     await chrome.storage.local.set({ [key]: value });
 }
 
-async function getFollowedUserIdsInRoom(roomId, token) {
+async function getFollowedUserIdsInRoom(roomId) {
     const response = await fetch(
         `https://api.studystream.live/api/livekit/${roomId}/suggestions/followed-users`,
         { method: "GET", headers: { "Authorization": `Bearer ${token}` } });
     return response.ok ? await response.json() : [];
 }
 
-async function getFavouriteUserIds(token) {
+async function getFavouriteUserIds() {
     const response = await fetch(
         "https://api.studystream.live/api/user-favorites",
         { method: "GET", headers: { "Authorization": `Bearer ${token}` } });
@@ -363,7 +354,7 @@ async function getFavouriteUserIds(token) {
     return favourites.map(user => user?.favoriteUser?.id).filter(id => id != null);
 }
 
-async function getUserInfo(userId, token) {
+async function getUserInfo(userId) {
     const response = await fetch(
         `https://api.studystream.live/api/users/${userId}`,
         { method: "GET", headers: { "Authorization": `Bearer ${token}` } });
@@ -385,15 +376,15 @@ async function getUserInfo(userId, token) {
     return user;
 }
 
-async function getFollowedUsersInRooms(token) {
+async function getFollowedUsersInRooms() {
     const followedUsers = [];
     const rooms = await getRooms();
     if (rooms?.length > 0) {
-        const favouriteUserIds = await getFavouriteUserIds(token);
+        const favouriteUserIds = await getFavouriteUserIds();
         for (let room of rooms) {
-            const followedUserIds = await getFollowedUserIdsInRoom(room.id, token);
+            const followedUserIds = await getFollowedUserIdsInRoom(room.id);
             for (let userId of followedUserIds) {
-                const user = await getUserInfo(userId, token);
+                const user = await getUserInfo(userId);
                 if (user?.room != null) { // Handle user leaving room just before getUserInfo() is called
                     user.favourite = favouriteUserIds.includes(user.id);
                     followedUsers.push(user);
@@ -437,7 +428,7 @@ async function getRooms() {
     return rooms;
 }
 
-async function getPremiumSubscriptionTierIds(token) {
+async function getPremiumSubscriptionTierIds() {
     let premiumSubTierIds = await getSessionStorageData("premiumSubscriptionTierIds");
     if (premiumSubTierIds == null || premiumSubTierIds.length === 0) {
         const response = await fetch(
@@ -450,13 +441,13 @@ async function getPremiumSubscriptionTierIds(token) {
     return premiumSubTierIds;
 }
 
-async function isPremiumSubscription(token) {
+async function isPremiumSubscription() {
     const response = await fetch(
         "https://api.studystream.live/api/accounts/me",
         { method: "GET", headers: { "Authorization": `Bearer ${token}` } });
     const currentUserInfo = response.ok ? await response.json() : null;
     return currentUserInfo?.subscription?.subscriptionTierId != null
-        && (await getPremiumSubscriptionTierIds(token)).includes(currentUserInfo?.subscription?.subscriptionTierId);
+        && (await getPremiumSubscriptionTierIds()).includes(currentUserInfo?.subscription?.subscriptionTierId);
 }
 
 (async () => {

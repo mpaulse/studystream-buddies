@@ -20,10 +20,9 @@
     setupRoom();
 
     function setupRoom() {
-        if (window.__ssBuddies == null) {
-            window.__ssBuddies = {
-                room: null
-            };
+        window.__ssBuddies ??= {};
+        if (window.__ssBuddies.room === undefined) {
+            window.__ssBuddies.room = null;
             Object.defineProperty(Object.prototype, "room", {
                 configurable: true,
                 enumerable: false,
@@ -61,7 +60,6 @@
                     window.__ssBuddies.room.participantsChanged.subscribe(
                         () => updateRoomParticipants())
                 updateRoomParticipants();
-                overrideHttpResponses();
             } else if (++attempts >= 150) {
                 clearInterval(intervalRef);
             }
@@ -78,47 +76,6 @@
                 }
             }
         });
-    }
-
-    function overrideHttpResponses() {
-        if (window.__ssBuddies.httpHooked) {
-            return;
-        }
-        window.__ssBuddies.httpHooked = true;
-
-        const overrides = [
-            {
-                method: "POST",
-                urlSnippet: "/pin",
-                status: 200
-            },
-            {
-                method: "POST",
-                urlSnippet: "/view/video-tile",
-                status: 204
-            }
-        ]
-
-        const origXhrOpen = XMLHttpRequest.prototype.open;
-        XMLHttpRequest.prototype.open = function (method, url, ...rest) {
-            this.__response_override = overrides.find(o => o.method === method && url.includes(o.urlSnippet));
-            return origXhrOpen.call(this, method, url, ...rest);
-        };
-
-        const overrideProperty = (name, applyOverride) => {
-            const orig = Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype, name);
-            Object.defineProperty(XMLHttpRequest.prototype, name, {
-                configurable: true,
-                enumerable: orig.enumerable,
-                get() {
-                    return this.__response_override && this.readyState === XMLHttpRequest.DONE
-                        ? applyOverride(this.__response_override)
-                        : orig.get.call(this);
-                },
-            });
-        };
-
-        overrideProperty("status", (override) => override.status);
     }
 
 })();

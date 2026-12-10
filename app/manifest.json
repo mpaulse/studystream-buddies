@@ -1,7 +1,7 @@
 {
   "name": "StudyStream Buddies",
   "description": "Shows online followed users in StudyStream focus rooms and displays notifications.",
-  "version": "1.5.3",
+  "version": "1.6.0",
   "manifest_version": 3,
   "icons": {
     "16": "images/icon-16.png",
@@ -23,8 +23,25 @@
   },
   "content_scripts": [
     {
-      "matches": [ "https://app.studystream.live/*" ],
-      "js": [ "themeobserver.js" ]
+      "matches": [
+        "https://app.studystream.live/*"
+      ],
+      "js": [
+        "httpintercept.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://app.studystream.live/*"
+      ],
+      "js": [
+        "msgrelay.js",
+        "themeobserver.js"
+      ],
+      "world": "ISOLATED",
+      "run_at": "document_idle"
     }
   ],
   "host_permissions": [
